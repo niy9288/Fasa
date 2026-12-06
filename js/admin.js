@@ -1,15 +1,20 @@
 // Admin Panel Logic - Content Management System
-// Change the ADMIN_PASSWORD to something secure!
+// Content is published to shared cloud storage so every device can see it.
 
 const ADMIN_PASSWORD = "change-me-123"; // ⚠️ CHANGE THIS PASSWORD!
 let isLoggedIn = false;
+let contentData = {
+  blog: { posts: [], media: [] },
+  events: [],
+  gallery: [],
+  social: [],
+};
+let saving = false;
 
-// Initialize on page load
 document.addEventListener("DOMContentLoaded", function () {
   const loginContainer = document.getElementById("login-container");
   const adminPanel = document.getElementById("admin-panel");
 
-  // Check if already logged in (using session storage)
   if (sessionStorage.getItem("adminLoggedIn") === "true") {
     isLoggedIn = true;
     loginContainer.style.display = "none";
@@ -21,25 +26,18 @@ document.addEventListener("DOMContentLoaded", function () {
     adminPanel.style.display = "none";
   }
 
-  // Focus on password field
   const passwordInput = document.getElementById("password");
   if (passwordInput) {
     passwordInput.focus();
-  }
-
-  // Allow Enter key to login
-  if (passwordInput) {
     passwordInput.addEventListener("keypress", function (e) {
-      if (e.key === "Enter") {
-        login();
-      }
+      if (e.key === "Enter") login();
     });
   }
-  // Initialize image picker UI
+
   if (typeof setupImagePicker === "function") setupImagePicker();
+  updateCloudStatus();
 });
 
-// Login function
 function login() {
   const passwordInput = document.getElementById("password");
   const password = passwordInput.value;
@@ -52,13 +50,12 @@ function login() {
     loadAllData();
     showSuccess("Login successful!");
   } else {
-    alert("❌ Incorrect password. Try again.");
+    alert("Incorrect password. Try again.");
     passwordInput.value = "";
     passwordInput.focus();
   }
 }
 
-// Logout function
 function logout() {
   if (confirm("Are you sure you want to logout?")) {
     isLoggedIn = false;
@@ -70,7 +67,6 @@ function logout() {
   }
 }
 
-// Check if user is logged in
 function checkAuth() {
   if (!isLoggedIn) {
     alert("Please login first.");
@@ -79,209 +75,257 @@ function checkAuth() {
   return true;
 }
 
-// ============ TAB SWITCHING ============
 function switchTab(tabName) {
-  // Hide all tab contents
-  const tabContents = document.querySelectorAll(".tab-content");
-  tabContents.forEach((tab) => {
+  document.querySelectorAll(".tab-content").forEach((tab) => {
     tab.classList.remove("active");
   });
-
-  // Remove active class from all tab buttons
-  const tabBtns = document.querySelectorAll(".tab-btn");
-  tabBtns.forEach((btn) => {
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.remove("active");
   });
-
-  // Show selected tab and highlight button
   document.getElementById(tabName).classList.add("active");
-  event.target.classList.add("active");
+  if (event && event.target) event.target.classList.add("active");
 }
 
-// ============ SUCCESS MESSAGE ============
 function showSuccess(message) {
   const successMsg = document.getElementById("success-message");
-  successMsg.textContent = "✅ " + message;
+  successMsg.textContent = message;
   successMsg.classList.add("show");
-  setTimeout(() => {
-    successMsg.classList.remove("show");
-  }, 3000);
+  setTimeout(() => successMsg.classList.remove("show"), 3500);
+}
+
+function showError(message) {
+  alert(message);
+}
+
+function updateCloudStatus() {
+  const el = document.getElementById("cloud-status");
+  const binIdBox = document.getElementById("cloud-bin-id");
+  if (binIdBox) {
+    binIdBox.textContent =
+      CONTENT_CONFIG && CONTENT_CONFIG.binId
+        ? CONTENT_CONFIG.binId
+        : "Not set yet";
+  }
+  if (!el || !window.ContentStore) return;
+
+  if (ContentStore.canWriteCloud()) {
+    el.className = "cloud-status ok";
+    el.innerHTML =
+      "<strong>Cloud sync is ON.</strong> New content is shared with every device that opens the site.<br>" +
+      "Bin ID: <code>" +
+      CONTENT_CONFIG.binId +
+      "</code>";
+  } else if (ContentStore.isCloudConfigured()) {
+    el.className = "cloud-status warn";
+    el.innerHTML =
+      "<strong>Bin ID is set but masterKey is missing.</strong> Visitors may read content, but admin cannot publish. Add masterKey in <code>js/content-config.js</code>.";
+  } else {
+    el.className = "cloud-status warn";
+    el.innerHTML =
+      "<strong>Cloud sync is OFF.</strong> Content currently stays on this browser only. " +
+      "Add your JSONBin <code>masterKey</code> in <code>js/content-config.js</code>, then click <em>Set up cloud sync</em>.";
+  }
+}
+
+async function persistContent(successMessage) {
+  if (!window.ContentStore) {
+    showError("ContentStore failed to load. Check that content-store.js is included.");
+    return false;
+  }
+  if (saving) return false;
+  saving = true;
+  try {
+    await ContentStore.saveAll(contentData);
+    showSuccess(successMessage || "Saved and published to all devices!");
+    updateCloudStatus();
+    return true;
+  } catch (err) {
+    // Still keep local cache so work is not lost on this device
+    ContentStore.setCached(contentData);
+    showError(
+      (err && err.message ? err.message : "Save failed") +
+        "\n\nYour change is kept on this device, but other phones/laptops will not see it until cloud sync is set up."
+    );
+    updateCloudStatus();
+    return false;
+  } finally {
+    saving = false;
+  }
+}
+
+async function loadAllData() {
+  if (!window.ContentStore) {
+    showError("ContentStore failed to load.");
+    return;
+  }
+  try {
+    contentData = await ContentStore.loadDynamic(true);
+    renderAllLists();
+    updateCloudStatus();
+  } catch (err) {
+    showError("Could not load content: " + (err.message || err));
+  }
+}
+
+function renderAllLists() {
+  loadBlogList();
+  loadEventsList();
+  loadGalleryList();
+  loadSocialList();
+}
+
+async function setupCloudSync() {
+  if (!checkAuth()) return;
+  if (!window.ContentStore) return;
+
+  if (!CONTENT_CONFIG.masterKey || !String(CONTENT_CONFIG.masterKey).trim()) {
+    showError(
+      "Open js/content-config.js and paste your JSONBin Master Key into masterKey first.\n\nGet it free at https://jsonbin.io/app/api-keys"
+    );
+    return;
+  }
+
+  if (CONTENT_CONFIG.binId && String(CONTENT_CONFIG.binId).trim()) {
+    const republish = confirm(
+      "A Bin ID is already set (" +
+        CONTENT_CONFIG.binId +
+        ").\n\nClick OK to re-publish this device's content to that bin.\nClick Cancel to create a brand new bin."
+    );
+    if (republish) {
+      await persistContent("Published to existing cloud bin!");
+      return;
+    }
+  }
+
+  try {
+    const seed =
+      ContentStore.getCached() ||
+      contentData ||
+      ContentStore.migrateLegacyLocalStorage();
+    const result = await ContentStore.createCloudBin(seed);
+    contentData = result.data;
+
+    const binIdBox = document.getElementById("cloud-bin-id");
+    if (binIdBox) binIdBox.textContent = result.binId;
+
+    alert(
+      "Cloud bin created!\n\n" +
+        "1. Open js/content-config.js\n" +
+        "2. Set binId to:\n" +
+        result.binId +
+        "\n" +
+        "3. Upload/redeploy the updated content-config.js with your website\n\n" +
+        "After that, every phone and laptop will see admin updates automatically."
+    );
+    renderAllLists();
+    updateCloudStatus();
+    showSuccess("Cloud sync created. Save the Bin ID into content-config.js");
+  } catch (err) {
+    showError(err.message || String(err));
+  }
 }
 
 // ============ BLOG POSTS ============
-function addBlogPost(event) {
+async function addBlogPost(event) {
   if (!checkAuth()) return;
   event.preventDefault();
 
-  const title = document.getElementById("blog-title").value;
-  const slug = document.getElementById("blog-slug").value;
-  const date = document.getElementById("blog-date").value;
-  const excerpt = document.getElementById("blog-excerpt").value;
-  const content = document.getElementById("blog-content").value;
+  contentData.blog.posts.push({
+    slug: document.getElementById("blog-slug").value,
+    title: document.getElementById("blog-title").value,
+    date: document.getElementById("blog-date").value,
+    excerpt: document.getElementById("blog-excerpt").value,
+    content: document.getElementById("blog-content").value,
+  });
 
-  // Load existing blog data
-  let blogData = loadBlogData();
-
-  // Create new post
-  const newPost = {
-    slug: slug,
-    title: title,
-    date: date,
-    excerpt: excerpt,
-    content: content,
-  };
-
-  // Add to array
-  blogData.posts.push(newPost);
-
-  // Save back to localStorage
-  localStorage.setItem("blog_data", JSON.stringify(blogData));
-
-  // Clear form
   event.target.reset();
-
-  // Reload list
   loadBlogList();
-  showSuccess("Blog post added!");
-}
-
-function loadBlogData() {
-  const stored = localStorage.getItem("blog_data");
-  if (stored) {
-    return JSON.parse(stored);
-  }
-  // Return default structure if nothing stored
-  return { posts: [], media: [] };
+  await persistContent("Blog post published to all devices!");
 }
 
 function loadBlogList() {
-  const blogData = loadBlogData();
   const blogItems = document.getElementById("blog-items");
+  const posts = contentData.blog.posts || [];
 
-  if (blogData.posts.length === 0) {
+  if (posts.length === 0) {
     blogItems.innerHTML =
       '<div class="empty-state">No blog posts yet. Add one above!</div>';
     return;
   }
 
-  let html = "";
-  blogData.posts.forEach((post, index) => {
-    html += `
+  blogItems.innerHTML = posts
+    .map(
+      (post, index) => `
       <div class="item-card">
         <div class="item-info">
-          <h3 class="item-title">${post.title}</h3>
-          <div class="item-meta">📅 ${post.date}</div>
-          <div class="item-meta">🔗 ${post.slug}</div>
-          <p class="item-preview">${post.excerpt}</p>
+          <h3 class="item-title">${escapeHtml(post.title)}</h3>
+          <div class="item-meta">📅 ${escapeHtml(post.date)}</div>
+          <div class="item-meta">🔗 ${escapeHtml(post.slug)}</div>
+          <p class="item-preview">${escapeHtml(post.excerpt)}</p>
         </div>
         <div class="item-actions">
           <button class="btn-edit" onclick="editBlogPost(${index})">Edit</button>
           <button class="btn-danger" onclick="deleteBlogPost(${index})">Delete</button>
         </div>
-      </div>
-    `;
-  });
-
-  blogItems.innerHTML = html;
+      </div>`
+    )
+    .join("");
 }
 
-function deleteBlogPost(index) {
+async function deleteBlogPost(index) {
   if (!checkAuth()) return;
   if (!confirm("Are you sure you want to delete this blog post?")) return;
-
-  let blogData = loadBlogData();
-  blogData.posts.splice(index, 1);
-  localStorage.setItem("blog_data", JSON.stringify(blogData));
+  contentData.blog.posts.splice(index, 1);
   loadBlogList();
-  showSuccess("Blog post deleted!");
+  await persistContent("Blog post deleted!");
 }
 
-function editBlogPost(index) {
+async function editBlogPost(index) {
   if (!checkAuth()) return;
-  const blogData = loadBlogData();
-  const post = blogData.posts[index];
-
+  const post = contentData.blog.posts[index];
   document.getElementById("blog-title").value = post.title;
   document.getElementById("blog-slug").value = post.slug;
   document.getElementById("blog-date").value = post.date;
   document.getElementById("blog-excerpt").value = post.excerpt;
   document.getElementById("blog-content").value = post.content;
-
-  // Delete the old one (will be re-added with updated data)
-  blogData.posts.splice(index, 1);
-  localStorage.setItem("blog_data", JSON.stringify(blogData));
+  contentData.blog.posts.splice(index, 1);
   loadBlogList();
-
-  // Scroll to form
+  await persistContent("Post loaded for editing. Save the form to publish changes.");
   document.getElementById("blog-title").focus();
   document.querySelector("#blog form").scrollIntoView({ behavior: "smooth" });
 }
 
 // ============ EVENTS ============
-function addEvent(event) {
+async function addEvent(event) {
   if (!checkAuth()) return;
   event.preventDefault();
 
   const title = document.getElementById("event-title").value;
-  const category = document.getElementById("event-category").value;
-  const datetime = document.getElementById("event-datetime").value;
-  const age = document.getElementById("event-age").value;
-  const materials = document.getElementById("event-materials").value;
-  const description = document.getElementById("event-description").value;
   const outcomesStr = document.getElementById("event-outcomes").value;
-
-  // Parse outcomes
   const outcomes = outcomesStr
     .split(",")
     .map((o) => o.trim())
     .filter((o) => o);
 
-  // Load existing events
-  let eventsData = loadEventsData();
+  contentData.events.push({
+    id: title.toLowerCase().replace(/\s+/g, "-").substring(0, 20),
+    title,
+    category: document.getElementById("event-category").value,
+    start: document.getElementById("event-datetime").value,
+    age: document.getElementById("event-age").value,
+    materials: document.getElementById("event-materials").value,
+    outcomes,
+    description: document.getElementById("event-description").value,
+  });
 
-  // Generate ID
-  const id = title
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .substring(0, 20);
-
-  // Create new event
-  const newEvent = {
-    id: id,
-    title: title,
-    category: category,
-    start: datetime,
-    age: age,
-    materials: materials,
-    outcomes: outcomes,
-    description: description,
-  };
-
-  // Add to array
-  eventsData.push(newEvent);
-
-  // Save back
-  localStorage.setItem("events_data", JSON.stringify(eventsData));
-
-  // Clear form
   event.target.reset();
-
-  // Reload list
   loadEventsList();
-  showSuccess("Event added!");
-}
-
-function loadEventsData() {
-  const stored = localStorage.getItem("events_data");
-  if (stored) {
-    return JSON.parse(stored);
-  }
-  return [];
+  await persistContent("Event published to all devices!");
 }
 
 function loadEventsList() {
-  const eventsData = loadEventsData();
   const eventsItems = document.getElementById("events-items");
+  const eventsData = contentData.events || [];
 
   if (eventsData.length === 0) {
     eventsItems.innerHTML =
@@ -289,123 +333,96 @@ function loadEventsList() {
     return;
   }
 
-  let html = "";
-  eventsData.forEach((evt, index) => {
-    const eventDate = new Date(evt.start);
-    const formattedDate = eventDate.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-
-    html += `
+  eventsItems.innerHTML = eventsData
+    .map((evt, index) => {
+      const formattedDate = new Date(evt.start).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      return `
       <div class="item-card">
         <div class="item-info">
-          <h3 class="item-title">${evt.title}</h3>
-          <div class="item-meta">📅 ${formattedDate}</div>
-          <div class="item-meta">👥 Age: ${evt.age}</div>
-          <div class="item-meta">📌 ${evt.category}</div>
-          <p class="item-preview">${evt.description}</p>
+          <h3 class="item-title">${escapeHtml(evt.title)}</h3>
+          <div class="item-meta">📅 ${escapeHtml(formattedDate)}</div>
+          <div class="item-meta">👥 Age: ${escapeHtml(evt.age)}</div>
+          <div class="item-meta">📌 ${escapeHtml(evt.category)}</div>
+          <p class="item-preview">${escapeHtml(evt.description)}</p>
         </div>
         <div class="item-actions">
           <button class="btn-edit" onclick="editEvent(${index})">Edit</button>
           <button class="btn-danger" onclick="deleteEvent(${index})">Delete</button>
         </div>
-      </div>
-    `;
-  });
-
-  eventsItems.innerHTML = html;
+      </div>`;
+    })
+    .join("");
 }
 
-function deleteEvent(index) {
+async function deleteEvent(index) {
   if (!checkAuth()) return;
   if (!confirm("Are you sure you want to delete this event?")) return;
-
-  let eventsData = loadEventsData();
-  eventsData.splice(index, 1);
-  localStorage.setItem("events_data", JSON.stringify(eventsData));
+  contentData.events.splice(index, 1);
   loadEventsList();
-  showSuccess("Event deleted!");
+  await persistContent("Event deleted!");
 }
 
-function editEvent(index) {
+async function editEvent(index) {
   if (!checkAuth()) return;
-  const eventsData = loadEventsData();
-  const evt = eventsData[index];
-
+  const evt = contentData.events[index];
   document.getElementById("event-title").value = evt.title;
   document.getElementById("event-category").value = evt.category;
   document.getElementById("event-datetime").value = evt.start;
   document.getElementById("event-age").value = evt.age;
   document.getElementById("event-materials").value = evt.materials;
   document.getElementById("event-description").value = evt.description;
-  document.getElementById("event-outcomes").value = evt.outcomes.join(", ");
-
-  eventsData.splice(index, 1);
-  localStorage.setItem("events_data", JSON.stringify(eventsData));
+  document.getElementById("event-outcomes").value = (evt.outcomes || []).join(
+    ", "
+  );
+  contentData.events.splice(index, 1);
   loadEventsList();
-
+  await persistContent("Event loaded for editing. Save the form to publish changes.");
   document.getElementById("event-title").focus();
   document.querySelector("#events form").scrollIntoView({ behavior: "smooth" });
 }
 
 // ============ GALLERY ============
-function addGalleryItem(event) {
+async function addGalleryItem(event) {
   if (!checkAuth()) return;
   event.preventDefault();
 
-  const title = document.getElementById("gallery-title").value;
-  const artist = document.getElementById("gallery-artist").value;
-  const category = document.getElementById("gallery-category").value;
-  const medium = document.getElementById("gallery-medium").value;
-  const story = document.getElementById("gallery-story").value;
-  const image = document.getElementById("gallery-image").value;
-
-  // Load existing gallery
-  let galleryData = loadGalleryData();
-
-  // Generate ID
-  const id = title.toLowerCase().replace(/\s+/g, "-").substring(0, 20);
-
-  // Create new item
-  const newItem = {
-    id: id,
-    title: title,
-    artist: artist,
-    category: category,
-    medium: medium,
-    story: story,
-    image: image,
-  };
-
-  // Add to array
-  galleryData.push(newItem);
-
-  // Save back
-  localStorage.setItem("gallery_data", JSON.stringify(galleryData));
-
-  // Clear form
-  event.target.reset();
-
-  // Reload list
-  loadGalleryList();
-  showSuccess("Gallery item added!");
-}
-
-function loadGalleryData() {
-  const stored = localStorage.getItem("gallery_data");
-  if (stored) {
-    return JSON.parse(stored);
+  let image = document.getElementById("gallery-image").value.trim();
+  if (image.startsWith("data:image") && window.ContentStore) {
+    try {
+      image = await ContentStore.compressImageDataUrl(image, 1000, 0.7);
+    } catch (e) {
+      /* keep original */
+    }
   }
-  return [];
+
+  contentData.gallery.push({
+    id: document
+      .getElementById("gallery-title")
+      .value.toLowerCase()
+      .replace(/\s+/g, "-")
+      .substring(0, 20),
+    title: document.getElementById("gallery-title").value,
+    artist: document.getElementById("gallery-artist").value,
+    category: document.getElementById("gallery-category").value,
+    medium: document.getElementById("gallery-medium").value,
+    story: document.getElementById("gallery-story").value,
+    image,
+  });
+
+  event.target.reset();
+  loadGalleryList();
+  await persistContent("Gallery item published to all devices!");
 }
 
 function loadGalleryList() {
-  const galleryData = loadGalleryData();
   const galleryItems = document.getElementById("gallery-items");
+  const galleryData = contentData.gallery || [];
 
   if (galleryData.length === 0) {
     galleryItems.innerHTML =
@@ -413,109 +430,71 @@ function loadGalleryList() {
     return;
   }
 
-  let html = "";
-  galleryData.forEach((item, index) => {
-    html += `
+  galleryItems.innerHTML = galleryData
+    .map(
+      (item, index) => `
       <div class="item-card">
         <div class="item-info">
-          <h3 class="item-title">${item.title}</h3>
-          <div class="item-meta">👤 ${item.artist}</div>
-          <div class="item-meta">📂 ${item.category}</div>
-          <div class="item-meta">🎨 ${item.medium}</div>
-          <p class="item-preview">${item.story}</p>
+          <h3 class="item-title">${escapeHtml(item.title)}</h3>
+          <div class="item-meta">👤 ${escapeHtml(item.artist)}</div>
+          <div class="item-meta">📂 ${escapeHtml(item.category)}</div>
+          <div class="item-meta">🎨 ${escapeHtml(item.medium)}</div>
+          <p class="item-preview">${escapeHtml(item.story)}</p>
         </div>
         <div class="item-actions">
           <button class="btn-edit" onclick="editGalleryItem(${index})">Edit</button>
           <button class="btn-danger" onclick="deleteGalleryItem(${index})">Delete</button>
         </div>
-      </div>
-    `;
-  });
-
-  galleryItems.innerHTML = html;
+      </div>`
+    )
+    .join("");
 }
 
-function deleteGalleryItem(index) {
+async function deleteGalleryItem(index) {
   if (!checkAuth()) return;
   if (!confirm("Are you sure you want to delete this gallery item?")) return;
-
-  let galleryData = loadGalleryData();
-  galleryData.splice(index, 1);
-  localStorage.setItem("gallery_data", JSON.stringify(galleryData));
+  contentData.gallery.splice(index, 1);
   loadGalleryList();
-  showSuccess("Gallery item deleted!");
+  await persistContent("Gallery item deleted!");
 }
 
-function editGalleryItem(index) {
+async function editGalleryItem(index) {
   if (!checkAuth()) return;
-  const galleryData = loadGalleryData();
-  const item = galleryData[index];
-
+  const item = contentData.gallery[index];
   document.getElementById("gallery-title").value = item.title;
   document.getElementById("gallery-artist").value = item.artist;
   document.getElementById("gallery-category").value = item.category;
   document.getElementById("gallery-medium").value = item.medium;
   document.getElementById("gallery-story").value = item.story;
   document.getElementById("gallery-image").value = item.image;
-
-  galleryData.splice(index, 1);
-  localStorage.setItem("gallery_data", JSON.stringify(galleryData));
+  contentData.gallery.splice(index, 1);
   loadGalleryList();
-
+  await persistContent("Gallery item loaded for editing. Save the form to publish changes.");
   document.getElementById("gallery-title").focus();
-  document
-    .querySelector("#gallery form")
-    .scrollIntoView({ behavior: "smooth" });
+  document.querySelector("#gallery form").scrollIntoView({ behavior: "smooth" });
 }
 
 // ============ SOCIAL MEDIA ============
-function addSocialMedia(event) {
+async function addSocialMedia(event) {
   if (!checkAuth()) return;
   event.preventDefault();
 
-  const title = document.getElementById("social-title").value;
-  const type = document.getElementById("social-type").value;
-  const url = document.getElementById("social-url").value;
-  const date = document.getElementById("social-date").value;
-  const description = document.getElementById("social-description").value;
+  contentData.social.push({
+    type: document.getElementById("social-type").value,
+    title: document.getElementById("social-title").value,
+    description: document.getElementById("social-description").value,
+    url: document.getElementById("social-url").value,
+    date: document.getElementById("social-date").value,
+  });
 
-  // Load existing social data
-  let socialData = loadSocialData();
-
-  // Create new post
-  const newPost = {
-    type: type,
-    title: title,
-    description: description,
-    url: url,
-    date: date,
-  };
-
-  // Add to array
-  socialData.push(newPost);
-
-  // Save back
-  localStorage.setItem("social_data", JSON.stringify(socialData));
-
-  // Clear form
   event.target.reset();
-
-  // Reload list
   loadSocialList();
-  showSuccess("Social media post added!");
-}
-
-function loadSocialData() {
-  const stored = localStorage.getItem("social_data");
-  if (stored) {
-    return JSON.parse(stored);
-  }
-  return [];
+  await persistContent("Social post published to all devices!");
 }
 
 function loadSocialList() {
-  const socialData = loadSocialData();
   const socialItems = document.getElementById("social-items");
+  const socialData = contentData.social || [];
 
   if (socialData.length === 0) {
     socialItems.innerHTML =
@@ -523,86 +502,65 @@ function loadSocialList() {
     return;
   }
 
-  let html = "";
-  socialData.forEach((post, index) => {
-    const typeEmoji = {
-      youtube: "📺",
-      tiktok: "👍",
-      instagram: "📷",
-      facebook: "👥",
-      social: "📱",
-    };
+  const icons = {
+    youtube: "▶",
+    instagram: "📷",
+    tiktok: "🎵",
+    facebook: "📘",
+    twitter: "🐦",
+    social: "📱",
+  };
 
-    html += `
+  socialItems.innerHTML = socialData
+    .map((post, index) => {
+      const icon = icons[post.type] || "📱";
+      return `
       <div class="item-card">
         <div class="item-info">
-          <h3 class="item-title">${typeEmoji[post.type] || "📱"} ${post.title}</h3>
-          <div class="item-meta">📅 ${post.date}</div>
-          <div class="item-meta">🔗 ${post.type.toUpperCase()}</div>
-          <p class="item-preview">${post.description || "No description"}</p>
-          <div class="item-meta"><a href="${post.url}" target="_blank" style="color: var(--color-primary); text-decoration: none;">View Post →</a></div>
+          <h3 class="item-title">${icon} ${escapeHtml(post.title)}</h3>
+          <div class="item-meta">📅 ${escapeHtml(post.date)}</div>
+          <div class="item-meta">🔗 ${escapeHtml(post.url)}</div>
+          <p class="item-preview">${escapeHtml(post.description || "")}</p>
         </div>
         <div class="item-actions">
           <button class="btn-edit" onclick="editSocialMedia(${index})">Edit</button>
           <button class="btn-danger" onclick="deleteSocialMedia(${index})">Delete</button>
         </div>
-      </div>
-    `;
-  });
-
-  socialItems.innerHTML = html;
+      </div>`;
+    })
+    .join("");
 }
 
-function deleteSocialMedia(index) {
+async function deleteSocialMedia(index) {
   if (!checkAuth()) return;
-  if (!confirm("Are you sure you want to delete this post?")) return;
-
-  let socialData = loadSocialData();
-  socialData.splice(index, 1);
-  localStorage.setItem("social_data", JSON.stringify(socialData));
+  if (!confirm("Are you sure you want to delete this social post?")) return;
+  contentData.social.splice(index, 1);
   loadSocialList();
-  showSuccess("Post deleted!");
+  await persistContent("Social post deleted!");
 }
 
-function editSocialMedia(index) {
+async function editSocialMedia(index) {
   if (!checkAuth()) return;
-  const socialData = loadSocialData();
-  const post = socialData[index];
-
+  const post = contentData.social[index];
   document.getElementById("social-title").value = post.title;
   document.getElementById("social-type").value = post.type;
   document.getElementById("social-url").value = post.url;
   document.getElementById("social-date").value = post.date;
   document.getElementById("social-description").value = post.description || "";
-
-  socialData.splice(index, 1);
-  localStorage.setItem("social_data", JSON.stringify(socialData));
+  contentData.social.splice(index, 1);
   loadSocialList();
-
+  await persistContent("Social post loaded for editing. Save the form to publish changes.");
   document.getElementById("social-title").focus();
   document.querySelector("#social form").scrollIntoView({ behavior: "smooth" });
 }
 
-// ============ LOAD ALL DATA ============
-function loadAllData() {
-  loadBlogList();
-  loadEventsList();
-  loadGalleryList();
-  loadSocialList();
-}
-
-// ============ EXPORT/IMPORT DATA ============
+// ============ EXPORT / IMPORT ============
 function exportData() {
   if (!checkAuth()) return;
-
   const allData = {
-    blog: loadBlogData(),
-    events: loadEventsData(),
-    gallery: loadGalleryData(),
-    social: loadSocialData(),
+    ...contentData,
     exportDate: new Date().toISOString(),
   };
-
   const dataStr = JSON.stringify(allData, null, 2);
   const dataBlob = new Blob([dataStr], { type: "application/json" });
   const url = URL.createObjectURL(dataBlob);
@@ -610,53 +568,45 @@ function exportData() {
   link.href = url;
   link.download = `fasa-content-backup-${new Date().toISOString().split("T")[0]}.json`;
   link.click();
-
   showSuccess("Data exported!");
 }
 
 function importData() {
   if (!checkAuth()) return;
-
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json";
-
   input.onchange = (e) => {
     const file = e.target.files[0];
     const reader = new FileReader();
-
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const data = JSON.parse(event.target.result);
-
-        if (
-          data.blog &&
-          data.events &&
-          data.gallery &&
-          data.social
-        ) {
-          localStorage.setItem("blog_data", JSON.stringify(data.blog));
-          localStorage.setItem("events_data", JSON.stringify(data.events));
-          localStorage.setItem("gallery_data", JSON.stringify(data.gallery));
-          localStorage.setItem("social_data", JSON.stringify(data.social));
-
-          loadAllData();
-          showSuccess("Data imported successfully!");
-        } else {
+        if (!(data.blog && data.events && data.gallery && data.social)) {
           alert("Invalid backup file format.");
+          return;
         }
+        contentData = ContentStore.normalize(data);
+        renderAllLists();
+        await persistContent("Data imported and published!");
       } catch (error) {
         alert("Error reading file: " + error.message);
       }
     };
-
     reader.readAsText(file);
   };
-
   input.click();
 }
 
-// ============ IMAGE PICKER (Drag & Drop + File Upload) ============
+function escapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// ============ IMAGE PICKER ============
 let _pickedImage = null;
 
 function setupImagePicker() {
@@ -675,12 +625,11 @@ function setupImagePicker() {
   cancelBtn && cancelBtn.addEventListener("click", closeImagePicker);
   confirmBtn && confirmBtn.addEventListener("click", confirmImageSelection);
 
-  // Local upload button (outside modal)
   const localUploadBtn = document.getElementById("upload-image-local");
   const localFileInput = document.getElementById("gallery-image-local-input");
   if (localUploadBtn && localFileInput) {
     localUploadBtn.addEventListener("click", () => localFileInput.click());
-    localFileInput.addEventListener("change", (e) => {
+    localFileInput.addEventListener("change", async (e) => {
       const f = e.target.files && e.target.files[0];
       if (!f) return;
       if (!f.type || !f.type.startsWith("image/")) {
@@ -688,8 +637,15 @@ function setupImagePicker() {
         return;
       }
       const reader = new FileReader();
-      reader.onload = function (ev) {
-        const dataUrl = ev.target.result;
+      reader.onload = async function (ev) {
+        let dataUrl = ev.target.result;
+        if (window.ContentStore) {
+          try {
+            dataUrl = await ContentStore.compressImageDataUrl(dataUrl, 1000, 0.7);
+          } catch (err) {
+            /* keep original */
+          }
+        }
         const galleryInput = document.getElementById("gallery-image");
         if (galleryInput) {
           galleryInput.value = dataUrl;
@@ -703,10 +659,8 @@ function setupImagePicker() {
     });
   }
 
-  // Click drop area to open file dialog
   dropArea.addEventListener("click", () => fileInput.click());
 
-  // Drag & drop events
   ["dragenter", "dragover"].forEach((ev) => {
     dropArea.addEventListener(ev, (e) => {
       e.preventDefault();
@@ -724,15 +678,10 @@ function setupImagePicker() {
   });
 
   dropArea.addEventListener("drop", (e) => {
-    const dt = e.dataTransfer;
-    if (!dt) return;
-    const files = dt.files;
-    if (files && files.length) {
-      handleFile(files[0]);
-    }
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length) handleFile(files[0]);
   });
 
-  // File input change
   fileInput.addEventListener("change", (e) => {
     const f = e.target.files && e.target.files[0];
     if (f) handleFile(f);
@@ -744,7 +693,6 @@ function openImagePicker() {
   if (!modal) return;
   modal.classList.add("show");
   modal.setAttribute("aria-hidden", "false");
-  // reset previous selection
   _pickedImage = null;
   const preview = document.getElementById("image-preview");
   if (preview) preview.style.display = "none";
@@ -764,15 +712,21 @@ function handleFile(file) {
     alert("Please select an image file.");
     return;
   }
-
   const reader = new FileReader();
-  reader.onload = function (ev) {
-    const dataUrl = ev.target.result;
+  reader.onload = async function (ev) {
+    let dataUrl = ev.target.result;
+    if (window.ContentStore) {
+      try {
+        dataUrl = await ContentStore.compressImageDataUrl(dataUrl, 1000, 0.7);
+      } catch (err) {
+        /* keep original */
+      }
+    }
     _pickedImage = {
       name: file.name,
       size: file.size,
       type: file.type,
-      dataUrl: dataUrl,
+      dataUrl,
     };
     updateImagePreview(_pickedImage);
   };
@@ -787,11 +741,10 @@ function updateImagePreview(img) {
   const imgEl = document.getElementById("image-preview-img");
   const nameEl = document.getElementById("image-preview-name");
   const sizeEl = document.getElementById("image-preview-size");
-
   if (!img || !preview || !imgEl) return;
   imgEl.src = img.dataUrl;
   nameEl.textContent = img.name || "Selected image";
-  sizeEl.textContent = img.size ? `${Math.round(img.size/1024)} KB` : "";
+  sizeEl.textContent = img.size ? `${Math.round(img.size / 1024)} KB` : "";
   preview.style.display = "flex";
 }
 
@@ -802,10 +755,6 @@ function confirmImageSelection() {
   }
   const galleryInput = document.getElementById("gallery-image");
   if (!galleryInput) return;
-
-  // Store the data URL so the gallery will display the chosen image
   galleryInput.value = _pickedImage.dataUrl;
-
-  // Close modal
   closeImagePicker();
 }

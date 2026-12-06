@@ -45,6 +45,48 @@
       background: #c82333;
     }
 
+    .cloud-status {
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      line-height: 1.45;
+      font-size: 0.95rem;
+    }
+
+    .cloud-status.ok {
+      background: #e8f6ee;
+      border: 1px solid #2d8a57;
+      color: #1f5f3c;
+    }
+
+    .cloud-status.warn {
+      background: #fff6e8;
+      border: 1px solid #d4a017;
+      color: #6b4f00;
+    }
+
+    .cloud-actions {
+      margin-bottom: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .cloud-help {
+      flex-basis: 100%;
+      margin: 4px 0 0;
+      color: #666;
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+
+    .cloud-help code {
+      background: #f3f3f3;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
     .tabs-container {
       display: flex;
       gap: 10px;
@@ -420,6 +462,22 @@
     <div id="admin-panel" style="display: none;">
       <div class="success-message" id="success-message"></div>
 
+      <div id="cloud-status" class="cloud-status warn"></div>
+      <div class="cloud-actions">
+        <button type="button" class="btn-primary" onclick="setupCloudSync()">Set up cloud sync</button>
+        <button type="button" class="btn-secondary" onclick="exportData()">Export backup</button>
+        <button type="button" class="btn-secondary" onclick="importData()">Import backup</button>
+        <p class="cloud-help">
+          One-time setup: create a free account at
+          <a href="https://jsonbin.io" target="_blank" rel="noopener">jsonbin.io</a>,
+          paste your Master Key into <code>js/content-config.js</code>, then click
+          <strong>Set up cloud sync</strong>. Put the Bin ID it gives you into
+          <code>binId</code> in that same file and re-upload it with the website.
+          After that, phones and other laptops will see new content automatically.
+        </p>
+        <p class="cloud-help">Current Bin ID: <code id="cloud-bin-id">Not set yet</code></p>
+      </div>
+
       <div class="tabs-container">
         <button class="tab-btn active" onclick="switchTab('blog')">📝 Blog Posts</button>
         <button class="tab-btn" onclick="switchTab('events')">📅 Events</button>
@@ -664,6 +722,8 @@
     </div>
   </div>
 
+  <script src="js/content-config.js"></script>
+  <script src="js/content-store.js"></script>
   <script src="js/admin.js"></script>
 </body>
 

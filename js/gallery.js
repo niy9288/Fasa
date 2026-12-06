@@ -123,77 +123,33 @@
   document.getElementById('lightbox')?.addEventListener('click', function(e){ if(e.target.id==='lightbox') closeLightbox(); });
   filter?.addEventListener('change', render);
 
-  // Initialize slideshows and gallery
-  fetch('data/gallery.json').then(r=>r.json()).then(jsonList=>{ 
-    items = [...jsonList];
-    
-    // Add items from localStorage
-    try {
-      const stored = localStorage.getItem('gallery_data');
-      if(stored){
-        const storedItems = JSON.parse(stored);
-        if(Array.isArray(storedItems)){
-          items = [...items, ...storedItems];
-        }
-      }
-    } catch(e) {
-      console.log('Could not load gallery from localStorage');
-    }
-    
+  function bootGallery(list){
+    items = Array.isArray(list) ? list : [];
     render();
-    
-    // Library slideshow - first 4 images
-    const libraryItems = items.slice(0, 4);
+
     initSlideshow(
       'library-slideshow',
       'library-track',
       'library-indicators',
-      libraryItems,
+      items.slice(0, 4),
       true,
       5000
     );
-    
-    // Clothes slideshow - rest of the images (from index 4 onwards)
-    const clothesItems = items.slice(4);
+
     initSlideshow(
       'clothes-slideshow',
       'clothes-track',
       'clothes-indicators',
-      clothesItems,
+      items.slice(4),
       true,
       5000
     );
-  }).catch(err => {
-    // If fetch fails, try localStorage only
-    try {
-      const stored = localStorage.getItem('gallery_data');
-      if(stored){
-        items = JSON.parse(stored);
-        render();
-        
-        const libraryItems = items.slice(0, 4);
-        initSlideshow(
-          'library-slideshow',
-          'library-track',
-          'library-indicators',
-          libraryItems,
-          true,
-          5000
-        );
-        
-        const clothesItems = items.slice(4);
-        initSlideshow(
-          'clothes-slideshow',
-          'clothes-track',
-          'clothes-indicators',
-          clothesItems,
-          true,
-          5000
-        );
-      }
-    } catch(e) {
-      console.log('Could not load gallery');
-    }
-  });
+  }
+
+  const loader = window.ContentStore
+    ? ContentStore.loadAll(true).then(data => data.gallery || [])
+    : fetch('data/gallery.json').then(r=>r.json());
+
+  loader.then(bootGallery).catch(()=> bootGallery([]));
 })();
 
