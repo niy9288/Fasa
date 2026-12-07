@@ -11,7 +11,7 @@ const CONTENT_CONFIG = {
   binId: "",
 
   // Required for admin writes — keep private when possible (same risk level as admin password)
-  masterKey: "$2a$10$ZSMyRvQFv/mW.68Vzph4/.WqBiWNPil1F4lYOUmOa9hzk9EFpnnsi",
+  masterKey: "$2a$10$XnzlpS4KMBBrAfxEMwIYweVjTK7Sp12CzsHpD4Z4PspFGApTn4ray",
 
   // Optional: read-only Access Key from JSONBin (bins.read = true).
   // If empty and the bin is private, masterKey is used for reads too.
